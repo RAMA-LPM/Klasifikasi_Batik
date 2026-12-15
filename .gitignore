@@ -1,0 +1,31 @@
+# Python & Jupyter
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+.Python
+*.egg-info/
+.venv/
+venv/
+
+# Environment & credentials
+.env
+kaggle.json
+.kaggle/
+
+# Dataset mentah & folder kerja lokal Colab
+colab_work/
+dataset_zip/
+batik_dataset/
+*.zip
+
+# Cache fitur sementara (besar & dapat dihitung ulang)
+features/
+*.npz
+
+# Opsional: buka komentar baris di bawah jika batik_model_bundle.joblib terlalu besar (> 50 MB) untuk Git
+# models/*.joblib
+
+# File sistem OS
+.DS_Store
+Thumbs.db
