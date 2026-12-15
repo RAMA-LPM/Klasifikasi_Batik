@@ -1,4 +1,4 @@
-"""Modul praproses dan ekstraksi fitur bersama untuk klasifikasi motif batik."""
+"""Modul praproses dan ekstraksi fitur bersama (GLCM, HOG, dan dHash) untuk klasifikasi motif batik."""
 
 from pathlib import Path
 import numpy as np
@@ -21,31 +21,28 @@ HOG_BLOCK_NORM = "L2-Hys"
 HOG_TRANSFORM_SQRT = True
 
 
+def _pil_ke_rgb_array(img):
+    """Menerapkan EXIF transpose dan konversi aman ke array RGB uint8 (latar putih jika transparan)."""
+    img_trans = ImageOps.exif_transpose(img)
+    has_alpha = img_trans.mode in ("RGBA", "LA") or (
+        img_trans.mode == "P" and "transparency" in img_trans.info
+    )
+    if has_alpha:
+        img_rgba = img_trans.convert("RGBA")
+        latar = Image.new("RGBA", img_rgba.size, (255, 255, 255, 255))
+        img_rgb = Image.alpha_composite(latar, img_rgba).convert("RGB")
+    else:
+        img_rgb = img_trans.convert("RGB")
+    return np.asarray(img_rgb, dtype=np.uint8)
+
+
 def baca_citra_rgb(sumber):
     """Membaca path berkas atau objek PIL.Image dengan EXIF transpose dan konversi aman ke RGB uint8."""
     if isinstance(sumber, (str, Path)):
         with Image.open(sumber) as img:
-            img_trans = ImageOps.exif_transpose(img)
-            if img_trans.mode == "P" and "transparency" in img_trans.info:
-                img_rgba = img_trans.convert("RGBA")
-                latar = Image.new("RGBA", img_rgba.size, (255, 255, 255, 255))
-                img_rgb = Image.alpha_composite(latar, img_rgba).convert("RGB")
-            elif img_trans.mode in ("RGBA", "LA"):
-                img_rgba = img_trans.convert("RGBA")
-                latar = Image.new("RGBA", img_rgba.size, (255, 255, 255, 255))
-                img_rgb = Image.alpha_composite(latar, img_rgba).convert("RGB")
-            else:
-                img_rgb = img_trans.convert("RGB")
-            arr = np.asarray(img_rgb, dtype=np.uint8)
+            arr = _pil_ke_rgb_array(img)
     elif isinstance(sumber, Image.Image):
-        img_trans = ImageOps.exif_transpose(sumber)
-        if img_trans.mode in ("RGBA", "LA") or (img_trans.mode == "P" and "transparency" in img_trans.info):
-            img_rgba = img_trans.convert("RGBA")
-            latar = Image.new("RGBA", img_rgba.size, (255, 255, 255, 255))
-            img_rgb = Image.alpha_composite(latar, img_rgba).convert("RGB")
-        else:
-            img_rgb = img_trans.convert("RGB")
-        arr = np.asarray(img_rgb, dtype=np.uint8)
+        arr = _pil_ke_rgb_array(sumber)
     else:
         raise TypeError(f"Sumber citra harus berupa path atau PIL.Image, diterima: {type(sumber)}")
 
@@ -80,12 +77,12 @@ def praproses_citra(sumber, ukuran=IMAGE_SIZE):
 
 def nama_fitur_glcm(distances=GLCM_DISTANCES, properties=GLCM_PROPERTIES):
     """Mengembalikan daftar nama fitur GLCM dengan urutan persis seperti vektor fitur_glcm."""
-    nama = []
-    for prop in properties:
-        for dist in distances:
-            nama.append(f"{prop}_d{dist}_mean")
-            nama.append(f"{prop}_d{dist}_std")
-    return nama
+    return [
+        f"{prop}_d{dist}_{stat}"
+        for prop in properties
+        for dist in distances
+        for stat in ("mean", "std")
+    ]
 
 
 def fitur_glcm(
@@ -99,11 +96,10 @@ def fitur_glcm(
     """Mengekstraksi 30 fitur statistik GLCM (rata-rata dan simpangan baku lintas sudut)."""
     langkah = max(1, 256 // levels)
     q = np.clip(gray // langkah, 0, levels - 1).astype(np.uint8)
-    angles_rad = np.deg2rad(angles_deg)
     mat = graycomatrix(
         q,
         distances=distances,
-        angles=angles_rad,
+        angles=np.deg2rad(angles_deg),
         levels=levels,
         symmetric=True,
         normed=True,
@@ -111,7 +107,7 @@ def fitur_glcm(
 
     nilai_fitur = []
     for prop in properties:
-        hasil_prop = graycoprops(mat, prop)  # bentuk: (len(distances), len(angles))
+        hasil_prop = graycoprops(mat, prop)
         for d_idx in range(len(distances)):
             baris = hasil_prop[d_idx, :]
             nilai_fitur.append(float(np.mean(baris)))
@@ -164,15 +160,13 @@ def fitur_hog(
 
 
 def ekstrak_fitur(gray, jenis="GLCM + HOG"):
-    """Mengekstraksi fitur: 'GLCM', 'HOG', atau 'GLCM + HOG' (sistem ini memakai 'GLCM + HOG')."""
+    """Mengekstraksi fitur: 'GLCM', 'HOG', atau 'GLCM + HOG'."""
     if jenis == "GLCM":
         return fitur_glcm(gray)
     if jenis == "HOG":
         return fitur_hog(gray)
     if jenis == "GLCM + HOG":
-        g = fitur_glcm(gray)
-        h = fitur_hog(gray)
-        return np.concatenate([g, h]).astype(np.float64)
+        return np.concatenate([fitur_glcm(gray), fitur_hog(gray)]).astype(np.float64)
     raise ValueError(f"Jenis fitur tidak dikenal: {jenis}")
 
 
@@ -192,6 +186,6 @@ def hitung_dhash_varian(pil_gray):
         for flip in (False, True):
             cur = rot.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if flip else rot
             kecil = np.asarray(cur.resize((9, 8), Image.Resampling.BILINEAR), dtype=np.int16)
-            bit = (kecil[:, 1:] > kecil[:, :-1]).flatten()  # 64 bit
+            bit = (kecil[:, 1:] > kecil[:, :-1]).flatten()
             hasil.append(np.packbits(bit).view(np.uint64)[0])
     return np.array(hasil, dtype=np.uint64)
